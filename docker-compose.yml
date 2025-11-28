@@ -1,0 +1,69 @@
+services:
+  # ------------------------------------
+  # 1. Serviço de Banco de Dados (MySQL)
+  # ------------------------------------
+  db:
+    image: mysql:8.0
+    container_name: cakeorders-mysql
+    # Mapeia as variáveis de ambiente do .env para o MySQL
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-root_secret} # Senha do root
+      MYSQL_DATABASE: ${DB_NAME:-bolodb} # Nome do banco a ser criado
+      MYSQL_USER: ${DB_USER:-cakeuser} # Usuário da aplicação
+      MYSQL_PASSWORD: ${DB_PASSWORD:-cakepass} # Senha da aplicação
+    ports:
+      - "3307:3307" # Expor a porta do MySQL
+    volumes:
+      - mysqldata:/var/lib/mysql # Persistência dos dados
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql # Script de inicialização
+    healthcheck:
+      test: ["CMD", "mysqladmin" ,"ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  
+  # ------------------------------------
+  # 2. Serviço de Mensageria (RabbitMQ)
+  # ------------------------------------
+  broker:
+    image: rabbitmq:3-management
+    container_name: cakeorders-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    ports:
+      - "5672:5672" # Porta para comunicação AMQP (usada pela API)
+      - "15672:15672" # Porta para o painel de gerenciamento (Web UI)
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "check_port_connectivity"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ------------------------------------
+  # 3. Serviço da Aplicação FastAPI (API)
+  # ------------------------------------
+  api:
+    build: .
+    container_name: cakeorders-api
+    # Sobrescreve a DATABASE_URL e BROKER_URL para usar os nomes dos contêineres
+    environment:
+      # Conecta ao serviço 'db' na porta 3306, usando o driver e credenciais MySQL
+      DATABASE_URL: mysql+pymysql://${DB_USER:-cakeuser}:${DB_PASSWORD:-cakepass}@db:3306/${DB_NAME:-bolodb}
+      # Conecta ao serviço 'broker' na porta 5672
+      BROKER_URL: amqp://guest:guest@broker:5672/
+    env_file:
+      - .env
+    ports:
+      - "8000:8000" # Porta da API
+    depends_on:
+      db:
+        condition: service_healthy # Espera o DB estar saudável
+      broker:
+        condition: service_healthy # Espera o Broker estar saudável
+    # Comando de inicialização
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+# Volumes de persistência
+volumes:
+  mysqldata: # Volume para os dados persistentes do MySQL
